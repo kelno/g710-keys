@@ -1,4 +1,5 @@
-# Builds g710.exe on every push and pull request (downloadable from the run's page as an artifact).
+# Builds g710.exe on every push and pull request (downloadable from the run's page as an artifact), and the Linux
+# build with its tests.
 # On pushes, GitHub also signs a build attestation: a public record that this exact exe was built here,
 # from this commit (check with: gh attestation verify g710.exe --repo kelno/g710-keys).
 # Pushing a tag such as v1.0.3 also creates a GitHub release of that name with g710.exe and its SHA-256.
@@ -51,3 +52,11 @@ jobs:
             "``gh attestation verify g710.exe --repo $env:GITHUB_REPOSITORY``"
           ) -join "`n"
           gh release create "$env:GITHUB_REF_NAME" g710.exe --title "$env:GITHUB_REF_NAME" --notes "$notes" --generate-notes
+
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build g710-keys and run the tests
+        run: make CFLAGS="-O2 -Werror" g710-keys check

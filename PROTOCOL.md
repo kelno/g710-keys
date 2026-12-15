@@ -2,7 +2,7 @@
 
 > Vibe-coded: these notes were written by Claude (Anthropic's AI) from tests on a real G710+.
 
-Keyboard: USB `046D:C24D`. Findings from one G710+ on Windows 11, 2026-11-19, found by reading the keyboard's HID descriptor and reports (no driver, packet capture or disassembly). "Confirmed" means tested on the keyboard; "guess" means not.
+Keyboard: USB `046D:C24D`. Findings from one G710+ on Windows 11, 2026-11-19 (and on Linux, below), found by reading the keyboard's HID descriptor and reports (no driver, packet capture or disassembly). "Confirmed" means tested on the keyboard; "guess" means not.
 
 ## Interfaces
 
@@ -51,6 +51,15 @@ Bytes 1-6 are the HID keyboard usage each of G1-G6 types, sent through the keybo
 ## Feature report 0x06: M lights (confirmed)
 
 One byte: 0x10 M1, 0x20 M2, 0x40 M3 (M1-M3 confirmed by g710.exe switching sets); 0x80 should be MR (not tried). Bits combine. The lights never change by themselves: pressing an M key only sends report 0x03, and the software decides what to light. After plugging in: all off.
+
+## On Linux
+
+Seen on NixOS with kernel 7.3, 2026-12-15. No kernel driver claims the G710+: `hid-lg-g15`, which handles the G and M keys of other Logitech keyboards, doesn't list `046D:C24D`, so `hid-generic` binds both interfaces and the vendor collection is free to use.
+
+- Each interface gets a hidraw node; interface 1's report descriptor is the one with usage page 0xFF00 (bytes `06 00 ff`), saved as `tests/g710-interface1.desc`.
+- `HIDIOCGFEATURE` and `HIDIOCSFEATURE` reach the feature reports at their own size (report ID plus 12 bytes for 0x09, plus 1 for 0x06), with no padding as on Windows. Report 0x09 written that way read back as written, and 0x06 lit M1 (confirmed).
+- Both interfaces' input devices declare F13-F24 (`KEY_F13`-`KEY_F24`), so the keys from the table reach the system as those.
+- Reading the vendor collection's hidraw node takes nothing from the system's own input devices: hidraw gets a copy of each report.
 
 ## What Logitech's software does, as far as seen
 

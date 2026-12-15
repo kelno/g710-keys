@@ -2,11 +2,11 @@
 
 > Vibe-coded: the code, this README and the protocol notes were written by Claude AI, and every step was tested on a real G710+.
 
-Makes the Logitech G710+ G1-G6, M1-M3 and MR keys work without Logitech's software, as keys that games and programs (AutoHotkey, PowerToys, OBS, Discord...) can bind. A small tray program for Windows 10 and 11, using about 2 MB of memory where Logitech Gaming Software used 57 MB.
+Makes the Logitech G710+ G1-G6, M1-M3 and MR keys work without Logitech's software, as keys that games and programs (AutoHotkey, PowerToys, OBS, Discord...) can bind. A small tray program for Windows 10 and 11, using about 2 MB of memory where Logitech Gaming Software used 57 MB, and a user service for Linux ([Linux](#linux)).
 
-**Download:** [latest release](https://github.com/kelno/g710-keys/releases/latest) (`g710.exe`).
+**Download for Windows:** [latest release](https://github.com/kelno/g710-keys/releases/latest) (`g710.exe`).
 
-## Install
+## Install on Windows
 
 1. Download `g710.exe` and run it. The exe isn't signed, so Windows may say "Windows protected your PC": click More info, then Run anyway.
 2. It asks whether to install:
@@ -37,20 +37,57 @@ G1=F13
 G2=Ctrl+Shift+A
 ```
 
-The file is `%APPDATA%\G710 keys\g710.ini`.
+The file is `%APPDATA%\G710 keys\g710.ini`. On Linux, it's `~/.config/g710-keys/g710.ini` ([Settings and logs](#settings-and-logs)).
 
-## Update
+## Update on Windows
 
 Download the new `g710.exe`, run it and answer Yes: it replaces the installed copy and keeps your settings.
 
-## Uninstall
+## Uninstall on Windows
 
 Tray icon > Uninstall. It removes the start-with-Windows entry, the installed copy and the settings, and puts G1-G6 back to typing 1-6.
 
+## Linux
+
+On Linux, `g710-keys` does the same as `g710.exe`, as a user service with no tray icon: it starts with the desktop session and stops with it. Tested on NixOS with KDE Plasma on Wayland.
+
+### Install on NixOS
+
+The repo is a flake with a NixOS module. In your system flake:
+
+```nix
+inputs.g710-keys.url = "github:kelno/g710-keys";
+# in the machine's modules:
+imports = [ inputs.g710-keys.nixosModules.default ];
+programs.g710-keys.enable = true;
+services.xserver.xkb.options = "fkeys:basic_13-24"; # see "F13-F24 on Linux" below
+```
+
+It installs the program, its access rule and its user service, which starts at the next login.
+
+### Install on another distribution
+
+Not tested yet. It needs a C compiler and `make`, and no library.
+
+1. In this folder: `make`, then `sudo make install` (into `/usr/local`).
+2. udev doesn't read rules from `/usr/local`, so copy the access rule: `sudo cp linux/70-g710-keys.rules /etc/udev/rules.d/`, then `sudo udevadm control --reload` and `sudo udevadm trigger`.
+3. As your user: `systemctl --user daemon-reload`, then `systemctl --user enable --now g710-keys`.
+
+The access rule lets the user sitting at the PC reach the keyboard's G/M key interface and `/dev/uinput` (to type the combinations) without root. Your desktop must start `graphical-session.target`, as KDE Plasma and GNOME do.
+
+### Settings and logs
+
+The settings file is `~/.config/g710-keys/g710.ini`, in the same format as on Windows, and written with the defaults on first start. Changes apply within 30 seconds or on the next M key press. The active set is kept in `~/.local/state/g710-keys/set`. What the program reports (keyboard found, set changed, a key it couldn't read) is in `journalctl --user --unit=g710-keys`.
+
+### F13-F24 on Linux
+
+Linux sees F13-F24 as F13-F24, but the usual keyboard layouts (xkeyboard-config) then turn most of them into other keys: F13 into Tools, F14-F18 into Launch5-9, F20 into microphone mute, F21-F23 into touchpad keys. Programs and games then see those, not F13-F24, and the desktop may act on them (F20 muting the microphone). The XKB option `fkeys:basic_13-24` ("Use F13-F24 as usual function keys") makes them F13-F24 again: on NixOS with `services.xserver.xkb.options` as above, in KDE Plasma under System Settings > Keyboard > Key Bindings, in GNOME with `gsettings set org.gnome.desktop.input-sources xkb-options "['fkeys:basic_13-24']"` (this replaces the options already set there).
+
 ## Good to know
 
-- Keys with Ctrl/Shift/Alt/Win, and MR, don't reach programs running as administrator (a Windows rule). Plain keys like F13 do.
-- After Quit, the G keys keep sending the current set's plain keys until the keyboard is unplugged or the PC restarts; then they type 1-6 again.
+- Windows: keys with Ctrl/Shift/Alt/Win, and MR, don't reach programs running as administrator (a Windows rule). Plain keys like F13 do.
+- A letter in a combination (Ctrl+A) is the letter of your layout on Windows, and on Linux the key where A sits on an American (QWERTY) keyboard, which types Q on AZERTY. Plain keys from the keyboard's own table are always positions, on both.
+- After Quit (Windows) or after stopping the service (Linux), the G keys keep sending the current set's plain keys until the keyboard is unplugged or the PC restarts; then they type 1-6 again.
 - Logitech G Hub doesn't support the G710+ as far as known, so it shouldn't interfere (not tested while it ran).
 - Portable use: put a `g710.ini` next to `g710.exe` (an empty file is enough). It then keeps its settings there and never offers to install.
 - Start with Windows is a "G710 keys" entry in the current user's Run key (`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`).

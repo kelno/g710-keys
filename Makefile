@@ -1,7 +1,8 @@
 # Builds the Linux program, g710-keys. The Windows build is build.cmd.
 CC ?= cc
 CFLAGS ?= -O2
-CFLAGS += -std=c11 -Wall -Wextra
+# Added even when CFLAGS is given on the command line (CI adds -Werror).
+override CFLAGS += -std=c11 -Wall -Wextra
 PREFIX ?= /usr/local
 
 g710-keys: src/g710_linux.c src/g710_core.c src/g710_core.h
