@@ -1,0 +1,16 @@
+# A user service: it runs with the desktop session, where the user at the seat has access to the keyboard and to
+# /dev/uinput (70-g710-keys.rules), and stops with it.
+[Unit]
+Description=G710+ keys: the Logitech G710+ G and M keys
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=@BINDIR@/g710-keys
+# It stops with an error when it can't reach the keyboard or uinput, which a moment can fix (a keyboard plugged in
+# just before its access rule applied, say).
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target

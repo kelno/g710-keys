@@ -1,0 +1,12 @@
+# Lets the user at the seat (systemd-logind's "uaccess") reach what g710-keys needs, without root:
+#  - the G710+'s interface 1 through hidraw, where its G/M keys are reported and its G-key table and lights live.
+#    Interface 0, the main keyboard, is left alone.
+#  - /dev/uinput, to type the combinations and MR's key.
+# "70-" because the uaccess tag must be set before 73-seat-late.rules turns it into an access rule.
+
+# A rule's ATTRS keys must all match on one parent device, and the product ID (on the HID device) and the interface
+# number (on the USB interface) sit on two, so the first rule marks the keyboard's hidraw nodes for the second.
+SUBSYSTEM=="hidraw", KERNELS=="0003:046D:C24D.*", ENV{G710_KEYS}="1"
+SUBSYSTEM=="hidraw", ENV{G710_KEYS}=="1", ATTRS{bInterfaceNumber}=="01", TAG+="uaccess"
+
+KERNEL=="uinput", SUBSYSTEM=="misc", OPTIONS+="static_node=uinput", TAG+="uaccess"
