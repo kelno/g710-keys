@@ -10,6 +10,7 @@
  *     program sends the combination itself when it reads the G key (input report 0x03).
  * MR sends one fixed key, Ctrl+F19 by default.
  *
+ * What the Linux build shares with this one (key names, defaults, what a key report means): g710_core.c.
  * Protocol notes: PROTOCOL.md. How to build and use: README.md.
  */
 #define WIN32_LEAN_AND_MEAN
@@ -23,6 +24,8 @@
 #include <hidsdi.h>
 #include <wchar.h>
 #include <stdio.h>
+
+#include "g710_core.h"
 
 #pragma comment(lib, "user32")
 #pragma comment(lib, "gdi32")
@@ -44,24 +47,7 @@
 #define CHECK_MS 30000
 #define RETRY_MS 2000
 
-#define MOD_CTRL 1
-#define MOD_SHIFT_ 2
-#define MOD_ALT_ 4
-#define MOD_WIN_ 8
-
-/* One key: HID usage (for the keyboard's table), Windows virtual-key code and modifiers (for SendInput). */
-typedef struct { BYTE usage; WORD vk; BYTE mods; } Key;
-
-static const wchar_t *G_NAMES[6] = {L"G1", L"G2", L"G3", L"G4", L"G5", L"G6"};
-static const wchar_t *SET_NAMES[3] = {L"M1", L"M2", L"M3"};
-static const wchar_t *DEFAULTS[3][6] = {
-    {L"F13", L"F14", L"F15", L"F16", L"F17", L"F18"},
-    {L"F19", L"F20", L"F21", L"F22", L"F23", L"F24"},
-    {L"Ctrl+F13", L"Ctrl+F14", L"Ctrl+F15", L"Ctrl+F16", L"Ctrl+F17", L"Ctrl+F18"},
-};
-static const wchar_t *MR_DEFAULT = L"Ctrl+F19";
-
-static Key g_sets[3][6], g_mr;
+static G710Key g_sets[G710_SETS][G710_GKEYS], g_mr;
 static volatile LONG g_set; /* 0-2: M1-M3 */
 static wchar_t g_exe[MAX_PATH], g_ini[MAX_PATH];
 static HWND g_wnd;
@@ -71,52 +57,37 @@ static NOTIFYICONDATAW g_nid;
 static BOOL g_found, g_uninstall;
 static wchar_t g_install_dir[MAX_PATH], g_install_exe[MAX_PATH];
 
-/* Accepts F1-F24, A-Z, 0-9 or "none", optionally after Ctrl+, Shift+, Alt+, Win+. */
-static BOOL ParseKey(const wchar_t *text, Key *k)
+/* Reads one key from the settings file; the default when it's missing or not a key. The file's values are
+ * ASCII, so a narrowing copy is enough for g710_parse_key. */
+static void ReadKey(const char *section, const char *name, const char *def, G710Key *k)
 {
-    wchar_t buf[64];
-    wcsncpy_s(buf, 64, text, _TRUNCATE);
-    k->usage = 0; k->vk = 0; k->mods = 0;
-    wchar_t *ctx = NULL, *last = NULL;
-    for (wchar_t *t = wcstok_s(buf, L"+", &ctx); t; t = wcstok_s(NULL, L"+", &ctx)) {
-        while (*t == L' ') t++;
-        for (size_t n = wcslen(t); n && t[n - 1] == L' '; n--) t[n - 1] = 0;
-        if (last) {
-            if (!_wcsicmp(last, L"Ctrl") || !_wcsicmp(last, L"Control")) k->mods |= MOD_CTRL;
-            else if (!_wcsicmp(last, L"Shift")) k->mods |= MOD_SHIFT_;
-            else if (!_wcsicmp(last, L"Alt")) k->mods |= MOD_ALT_;
-            else if (!_wcsicmp(last, L"Win")) k->mods |= MOD_WIN_;
-            else return FALSE;
-        }
-        last = t;
-    }
-    if (!last || !*last || !_wcsicmp(last, L"none")) { k->mods = 0; return TRUE; }
-    if ((last[0] == L'F' || last[0] == L'f') && last[1]) {
-        wchar_t *end;
-        long n = wcstol(last + 1, &end, 10);
-        if (*end || n < 1 || n > 24) return FALSE;
-        k->usage = (BYTE)(n <= 12 ? 0x3A + n - 1 : 0x68 + n - 13);
-        k->vk = (WORD)(VK_F1 + n - 1);
-        return TRUE;
-    }
-    if (last[1]) return FALSE;
-    wchar_t c = towupper(last[0]);
-    if (c >= L'A' && c <= L'Z') { k->usage = (BYTE)(0x04 + c - L'A'); k->vk = (WORD)c; return TRUE; }
-    if (c >= L'1' && c <= L'9') { k->usage = (BYTE)(0x1E + c - L'1'); k->vk = (WORD)c; return TRUE; }
-    if (c == L'0') { k->usage = 0x27; k->vk = L'0'; return TRUE; }
-    return FALSE;
+    wchar_t wsection[16], wname[16], wdef[32], wbuf[64];
+    char buf[64];
+    MultiByteToWideChar(CP_ACP, 0, section, -1, wsection, ARRAYSIZE(wsection));
+    MultiByteToWideChar(CP_ACP, 0, name, -1, wname, ARRAYSIZE(wname));
+    MultiByteToWideChar(CP_ACP, 0, def, -1, wdef, ARRAYSIZE(wdef));
+    GetPrivateProfileStringW(wsection, wname, wdef, wbuf, ARRAYSIZE(wbuf), g_ini);
+    if (!WideCharToMultiByte(CP_ACP, 0, wbuf, -1, buf, sizeof buf, NULL, NULL) || !g710_parse_key(buf, k))
+        g710_parse_key(def, k);
 }
 
 static void LoadKeys(void)
 {
-    wchar_t buf[64];
-    for (int s = 0; s < 3; s++)
-        for (int i = 0; i < 6; i++) {
-            GetPrivateProfileStringW(SET_NAMES[s], G_NAMES[i], DEFAULTS[s][i], buf, 64, g_ini);
-            if (!ParseKey(buf, &g_sets[s][i])) ParseKey(DEFAULTS[s][i], &g_sets[s][i]);
-        }
-    GetPrivateProfileStringW(L"MR", L"key", MR_DEFAULT, buf, 64, g_ini);
-    if (!ParseKey(buf, &g_mr)) ParseKey(MR_DEFAULT, &g_mr);
+    for (int s = 0; s < G710_SETS; s++)
+        for (int i = 0; i < G710_GKEYS; i++)
+            ReadKey(G710_SET_NAMES[s], G710_G_NAMES[i], G710_DEFAULTS[s][i], &g_sets[s][i]);
+    ReadKey("MR", "key", G710_MR_DEFAULT, &g_mr);
+}
+
+/* The Windows virtual-key code for a key's HID usage (the ones g710_parse_key gives). */
+static WORD UsageVk(BYTE usage)
+{
+    if (usage >= 0x04 && usage <= 0x1D) return (WORD)('A' + usage - 0x04);
+    if (usage >= 0x1E && usage <= 0x26) return (WORD)('1' + usage - 0x1E);
+    if (usage == 0x27) return '0';
+    if (usage >= 0x3A && usage <= 0x45) return (WORD)(VK_F1 + usage - 0x3A);
+    if (usage >= 0x68 && usage <= 0x73) return (WORD)(VK_F13 + usage - 0x68);
+    return 0;
 }
 
 static void SaveSet(int set)
@@ -125,9 +96,6 @@ static void SaveSet(int set)
     swprintf(v, 4, L"%d", set + 1);
     WritePrivateProfileStringW(L"state", L"set", v, g_ini);
 }
-
-/* What the keyboard's own table should hold for this key: only plain keys fit. */
-static BYTE TableUsage(const Key *k) { return k->mods ? 0 : k->usage; }
 
 /* Opens the G710+ vendor collection (interface 1, usage page 0xFF00). Returns INVALID_HANDLE_VALUE if absent. */
 static HANDLE OpenVendor(USHORT *in_len, USHORT *feat_len)
@@ -182,40 +150,42 @@ static void ApplyDevice(HANDLE h, USHORT feat_len)
     int set = (int)g_set;
 
     ZeroMemory(buf, sizeof buf);
-    buf[0] = 0x09;
+    buf[0] = G710_REPORT_TABLE;
     if (HidD_GetFeature(h, buf, feat_len)) {
         BOOL same = TRUE;
-        for (int i = 0; i < 6; i++) {
-            BYTE want = TableUsage(&g_sets[set][i]);
+        for (int i = 0; i < G710_GKEYS; i++) {
+            BYTE want = g710_table_usage(&g_sets[set][i]);
             if (buf[1 + i] != want) same = FALSE;
             buf[1 + i] = want;
         }
         if (!same) HidD_SetFeature(h, buf, feat_len);
     }
 
-    BYTE leds = (BYTE)(0x10 << set);
+    BYTE leds = g710_lights(set);
     ZeroMemory(buf, sizeof buf);
-    buf[0] = 0x06;
+    buf[0] = G710_REPORT_LIGHTS;
     if (!HidD_GetFeature(h, buf, feat_len) || buf[1] != leds) {
         ZeroMemory(buf, sizeof buf);
-        buf[0] = 0x06;
+        buf[0] = G710_REPORT_LIGHTS;
         buf[1] = leds;
         HidD_SetFeature(h, buf, feat_len);
     }
 }
 
-/* Presses (up = FALSE) or releases a key with its modifiers in one SendInput call. */
-static void SendCombo(const Key *k, BOOL up)
+/* Presses (up = 0) or releases a key with its modifiers in one SendInput call (a G710SendFn). */
+static void SendCombo(void *unused, const G710Key *k, int up)
 {
     static const struct { BYTE mod; WORD vk; } MODS[4] = {
-        {MOD_CTRL, VK_CONTROL}, {MOD_SHIFT_, VK_SHIFT}, {MOD_ALT_, VK_MENU}, {MOD_WIN_, VK_LWIN}};
-    if (!k->vk) return;
+        {G710_MOD_CTRL, VK_CONTROL}, {G710_MOD_SHIFT, VK_SHIFT}, {G710_MOD_ALT, VK_MENU}, {G710_MOD_WIN, VK_LWIN}};
+    (void)unused;
+    WORD key_vk = UsageVk(k->usage);
+    if (!key_vk) return;
     INPUT in[5];
     int n = 0;
     WORD order[5];
     for (int i = 0; i < 4; i++)
         if (k->mods & MODS[i].mod) order[n++] = MODS[i].vk;
-    order[n++] = k->vk;
+    order[n++] = key_vk;
     for (int i = 0; i < n; i++) {
         WORD vk = up ? order[n - 1 - i] : order[i];
         ZeroMemory(&in[i], sizeof in[i]);
@@ -244,9 +214,9 @@ static DWORD WINAPI ReaderThread(LPVOID unused)
 
         OVERLAPPED ov = {0};
         ov.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
-        BYTE buf[64], g_prev = 0, m_prev = 0;
-        Key g_down[6] = {0}; /* combinations this program pressed for each G key, to release the same ones */
-        BOOL mr_down = FALSE, quit = FALSE;
+        BYTE buf[64];
+        G710Input input = {0};
+        BOOL quit = FALSE;
         while (!quit && in_len >= 3 && in_len <= sizeof buf) {
             DWORD n = 0;
             ResetEvent(ov.hEvent);
@@ -256,38 +226,20 @@ static DWORD WINAPI ReaderThread(LPVOID unused)
             if (r != WAIT_OBJECT_0) CancelIoEx(h, &ov);
             BOOL got = GetOverlappedResult(h, &ov, &n, TRUE);
             if (!got && GetLastError() != ERROR_OPERATION_ABORTED) break; /* keyboard unplugged */
-            if (got && n >= 3 && buf[0] == 0x03) {
-                BYTE g = buf[1] & 0x3F, m = buf[2] & 0xF0;
-                for (int i = 0; i < 6; i++) {
-                    BYTE bit = (BYTE)(1 << i);
-                    if ((g & bit) && !(g_prev & bit)) {
-                        const Key *k = &g_sets[g_set][i];
-                        if (k->mods && k->vk) { g_down[i] = *k; SendCombo(k, FALSE); }
-                    } else if (!(g & bit) && (g_prev & bit) && g_down[i].vk) {
-                        SendCombo(&g_down[i], TRUE);
-                        g_down[i].vk = 0;
-                    }
+            if (got && n >= 3 && buf[0] == G710_REPORT_KEYS) {
+                int set = (int)g_set, m_changed;
+                int chosen = g710_handle_keys(&input, g_sets[set], &g_mr, set, buf + 1, n - 1, &m_changed, SendCombo, NULL);
+                if (chosen >= 0) {
+                    InterlockedExchange(&g_set, chosen);
+                    SaveSet(chosen);
+                    PostMessageW(g_wnd, WM_APP_STATUS, 1, chosen);
                 }
-                for (int s = 0; s < 3; s++) {
-                    BYTE bit = (BYTE)(0x10 << s);
-                    if ((m & bit) && !(m_prev & bit) && g_set != s) {
-                        InterlockedExchange(&g_set, s);
-                        SaveSet(s);
-                        PostMessageW(g_wnd, WM_APP_STATUS, 1, s);
-                    }
-                }
-                BOOL mr = (m & 0x80) != 0;
-                if (mr != mr_down) { SendCombo(&g_mr, !mr); mr_down = mr; }
-                if (m != m_prev) ApplyDevice(h, feat_len);
-                g_prev = g;
-                m_prev = m;
+                if (m_changed) ApplyDevice(h, feat_len);
             }
             if (r == WAIT_OBJECT_0 + 1) quit = TRUE;
             else if (r != WAIT_OBJECT_0) { LoadKeys(); ApplyDevice(h, feat_len); } /* recheck or 30 s timeout */
         }
-        for (int i = 0; i < 6; i++)
-            if (g_down[i].vk) SendCombo(&g_down[i], TRUE);
-        if (mr_down) SendCombo(&g_mr, TRUE);
+        g710_release_held(&input, SendCombo, NULL);
         CloseHandle(ov.hEvent);
         CloseHandle(h);
         if (quit) break;
@@ -435,12 +387,12 @@ static void Uninstall(BOOL portable)
     USHORT in_len, feat_len;
     HANDLE h = OpenVendor(&in_len, &feat_len);
     if (h != INVALID_HANDLE_VALUE) {
-        BYTE buf[64] = {0x09};
+        BYTE buf[64] = {G710_REPORT_TABLE};
         if (feat_len >= 7 && feat_len <= sizeof buf && HidD_GetFeature(h, buf, feat_len)) {
-            for (int i = 0; i < 6; i++) buf[1 + i] = (BYTE)(0x1E + i);
+            for (int i = 0; i < G710_GKEYS; i++) buf[1 + i] = (BYTE)(0x1E + i);
             HidD_SetFeature(h, buf, feat_len);
             ZeroMemory(buf, sizeof buf);
-            buf[0] = 0x06;
+            buf[0] = G710_REPORT_LIGHTS;
             HidD_SetFeature(h, buf, feat_len);
         }
         CloseHandle(h);
@@ -497,19 +449,19 @@ static void WarnIfLogitechRuns(void)
 static BOOL WriteDefaultIni(void)
 {
     if (GetFileAttributesW(g_ini) != INVALID_FILE_ATTRIBUTES) return FALSE;
-    static const char text[] =
-        "; G710+ keys settings. Saved changes apply within 30 seconds, or on the next M key press.\r\n"
-        "; A key is F1-F24, A-Z, 0-9 or none, optionally after Ctrl+, Shift+, Alt+, Win+ (Ctrl+F13).\r\n"
-        "; Plain keys are sent by the keyboard itself; keys with Ctrl/Shift/Alt/Win by g710.exe.\r\n"
-        "[M1]\r\nG1=F13\r\nG2=F14\r\nG3=F15\r\nG4=F16\r\nG5=F17\r\nG6=F18\r\n"
-        "[M2]\r\nG1=F19\r\nG2=F20\r\nG3=F21\r\nG4=F22\r\nG5=F23\r\nG6=F24\r\n"
-        "[M3]\r\nG1=Ctrl+F13\r\nG2=Ctrl+F14\r\nG3=Ctrl+F15\r\nG4=Ctrl+F16\r\nG5=Ctrl+F17\r\nG6=Ctrl+F18\r\n"
-        "[MR]\r\nkey=Ctrl+F19\r\n"
-        "; The active set, remembered by g710.exe.\r\n[state]\r\nset=1\r\n";
+    static const char state[] = "; The active set, remembered by g710.exe.\n[state]\nset=1\n";
     HANDLE f = CreateFileW(g_ini, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
     if (f == INVALID_HANDLE_VALUE) return FALSE;
-    DWORD written;
-    WriteFile(f, text, (DWORD)(sizeof text - 1), &written, NULL);
+    /* Notepad and the profile functions expect Windows line ends, so each "\n" is written as "\r\n". */
+    char text[2048];
+    DWORD len = 0, written;
+    const char *parts[2] = {G710_DEFAULT_SETTINGS, state};
+    for (int p = 0; p < 2; p++)
+        for (const char *c = parts[p]; *c && len + 2 <= sizeof text; c++) {
+            if (*c == '\n') text[len++] = '\r';
+            text[len++] = *c;
+        }
+    WriteFile(f, text, len, &written, NULL);
     CloseHandle(f);
     return TRUE;
 }

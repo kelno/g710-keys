@@ -11,4 +11,4 @@ call "%VSDIR%\VC\Auxiliary\Build\vcvars64.bat" >nul || exit /b 1
 cd /d "%~dp0"
 if not exist build mkdir build
 rc /nologo /fo build\g710.res src\g710.rc || exit /b 1
-cl /nologo /O1 /W4 /MT /Fo"build\\" /Fe"g710.exe" src\g710.c build\g710.res /link /SUBSYSTEM:WINDOWS || exit /b 1
+cl /nologo /O1 /W4 /MT /Fo"build\\" /Fe"g710.exe" src\g710.c src\g710_core.c build\g710.res /link /SUBSYSTEM:WINDOWS || exit /b 1
