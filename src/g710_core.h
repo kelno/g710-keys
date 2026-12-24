@@ -17,10 +17,17 @@
 
 /* Vendor collection reports (interface 1, usage page 0xFF00), with their size without the report ID. */
 #define G710_REPORT_KEYS 0x03   /* input: G and M keys held */
+#define G710_REPORT_STATUS 0x04 /* input: the backlight was changed with the keyboard's own buttons */
 #define G710_REPORT_LIGHTS 0x06 /* feature: M lights */
 #define G710_LIGHTS_SIZE 1
 #define G710_REPORT_TABLE 0x09  /* feature: the HID usage each of G1-G6 types; bytes 7-12 unused */
 #define G710_TABLE_SIZE 12
+#define G710_REPORT_LEVELS 0x08 /* feature: sets the backlight's levels; what it reads back isn't the light as it is */
+#define G710_LEVELS_SIZE 3
+#define G710_REPORT_POWER 0x07  /* feature: the backlight as it is now, whoever set it */
+#define G710_POWER_SIZE 4
+
+#define G710_BACKLIGHT_MAX 4 /* backlight levels go from 0 (off) to this */
 
 #define G710_MOD_CTRL 1
 #define G710_MOD_SHIFT 2
@@ -48,6 +55,13 @@ uint8_t g710_table_usage(const G710Key *key);
 
 /* The M lights for a set (0-2): 0x10 M1, 0x20 M2, 0x40 M3 (0x80 would be MR). */
 uint8_t g710_lights(int set);
+
+/* The backlight's level in a report 0x07 (`data` after the report ID), from 0 (off) to G710_BACKLIGHT_MAX: the one of
+ * every key but WASD and the arrows, which are a zone of their own with their own button. */
+int g710_backlight_from_power(const uint8_t data[G710_POWER_SIZE]);
+
+/* The report 0x08 (after the report ID) that sets both zones to `level`. */
+void g710_backlight_to_levels(int level, uint8_t data[G710_LEVELS_SIZE]);
 
 /* What the program sends itself (a combination, or MR's key) on a G/M key report: press (up = 0) or release. */
 typedef void (*G710SendFn)(void *ctx, const G710Key *key, int up);

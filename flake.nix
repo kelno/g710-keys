@@ -12,6 +12,8 @@
         pname = "g710-keys";
         version = self.shortRev or self.dirtyShortRev or "dev";
         src = self;
+        nativeBuildInputs = [ pkgs.pkg-config ];
+        buildInputs = [ pkgs.systemd ];
         makeFlags = [ "PREFIX=${placeholder "out"}" ];
         doCheck = true;
         meta = {
@@ -24,6 +26,10 @@
     in
     {
       packages = forAll (pkgs: { default = package pkgs; });
+
+      checks = forAll (pkgs: {
+        backlight = import ./tests/backlight-vm.nix { inherit pkgs; module = self.nixosModules.default; };
+      });
 
       nixosModules.default = { config, lib, pkgs, ... }:
         let cfg = config.programs.g710-keys;
@@ -38,11 +44,11 @@
           };
           config = lib.mkIf cfg.enable {
             environment.systemPackages = [ cfg.package ];
-            # Its access rule for the keyboard and /dev/uinput, and its user unit, which is then enabled here.
+            # Its access rule for the keyboard, /dev/uinput and /dev/uleds, and its user unit, which is then enabled here.
             services.udev.packages = [ cfg.package ];
             systemd.packages = [ cfg.package ];
             systemd.user.services.g710-keys.wantedBy = [ "graphical-session.target" ];
-            boot.kernelModules = [ "uinput" ];
+            boot.kernelModules = [ "uinput" "uleds" ];
           };
         };
     };

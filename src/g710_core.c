@@ -117,3 +117,28 @@ void g710_release_held(G710Input *in, G710SendFn send, void *ctx)
     if (in->mr_down.usage) { send(ctx, &in->mr_down, 1); in->mr_down.usage = 0; }
     in->g_prev = in->m_prev = 0;
 }
+
+/* The power report 0x07 holds for each level, from off to brightest: 16 bits, low byte first. */
+static const int BACKLIGHT_POWER[G710_BACKLIGHT_MAX + 1] = {0x0000, 0x01DF, 0x07DF, 0x118F, 0x2000};
+
+/* The level whose power is nearest, since other software may set one in between. */
+static int level_from_power(int power)
+{
+    int level = 0;
+    for (int l = 1; l <= G710_BACKLIGHT_MAX; l++)
+        if (power > (BACKLIGHT_POWER[l - 1] + BACKLIGHT_POWER[l]) / 2) level = l;
+    return level;
+}
+
+int g710_backlight_from_power(const uint8_t data[G710_POWER_SIZE])
+{
+    return level_from_power(data[2] | data[3] << 8);
+}
+
+void g710_backlight_to_levels(int level, uint8_t data[G710_LEVELS_SIZE])
+{
+    /* The keyboard counts the other way: 0 is the brightest. */
+    level = level < 0 ? 0 : level > G710_BACKLIGHT_MAX ? G710_BACKLIGHT_MAX : level;
+    data[0] = data[1] = (uint8_t)(G710_BACKLIGHT_MAX - level);
+    data[2] = 0;
+}

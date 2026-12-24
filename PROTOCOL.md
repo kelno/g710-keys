@@ -17,11 +17,11 @@ Keyboard: USB `046D:C24D`. Findings from one G710+ on Windows 11, 2026-11-19 (an
 | Report ID | Kind | Size (bytes, without ID) | Meaning |
 |---|---|---|---|
 | 0x03 | input | 3 | G and M keys (confirmed) |
-| 0x04 | input | 7 | unknown, never seen |
+| 0x04 | input | 7 | the backlight was changed with the keyboard's buttons (confirmed) |
 | 0x05 | feature | 7 | unknown; always read `00 19 49 51 ff ff ff` |
 | 0x06 | feature | 1 | M-key lights (confirmed) |
-| 0x07 | feature | 4 | unknown; always read `df 07 df 01` |
-| 0x08 | feature | 3 | guess: backlight levels; always read `02 03 00` |
+| 0x07 | feature | 4 | the backlight as it is now (confirmed) |
+| 0x08 | feature | 3 | sets the backlight's levels (confirmed) |
 | 0x09 | feature | 12 | G-key table (confirmed) |
 | 0x80 | feature | 7 | unknown; a read returned report 0x09's first bytes |
 
@@ -51,6 +51,20 @@ Bytes 1-6 are the HID keyboard usage each of G1-G6 types, sent through the keybo
 ## Feature report 0x06: M lights (confirmed)
 
 One byte: 0x10 M1, 0x20 M2, 0x40 M3 (M1-M3 confirmed by g710.exe switching sets); 0x80 should be MR (not tried). Bits combine. The lights never change by themselves: pressing an M key only sends report 0x03, and the software decides what to light. After plugging in: all off.
+
+## Backlight: reports 0x03, 0x04, 0x07 and 0x08 (confirmed on Linux, 2026-12-24)
+
+Two zones, WASD with the arrows and all the other keys, each with five levels. First seen in other people's work ([K900/g710](https://github.com/K900/g710), [libg710p](https://github.com/jgeboski/libg710p)), then checked on the keyboard, by eye too.
+
+- **Setting it:** write report 0x08 with the WASD level, the other keys' level, then 0. Levels count down: 0 is the brightest, 4 is off. Reading 0x08 doesn't give the light as it is: it kept reading `04 04 00` whatever was written or pressed.
+- **Reading it:** report 0x07 holds two 16-bit values, low byte first: WASD, then the other keys. They follow both 0x08 and the keyboard's buttons:
+
+| Level in 0x08 | 0 | 1 | 2 | 3 | 4 (off) |
+|---|---|---|---|---|---|
+| Value in 0x07 | 0x2000 | 0x118F | 0x07DF | 0x01DF | 0x0000 |
+
+  K900's notes say 0x07 can be written too, for levels in between, but that the buttons then act oddly (not tried here).
+- **The buttons:** each press sends report 0x03 with byte 3 set (0x01 the WASD button, 0x02 the other keys'), then report 0x04 with the new levels in bytes 2 (WASD) and 3 (the other keys), as in 0x08. Each press goes one level darker, and from off back to the brightest. When 0x04 arrives, 0x07 already holds the new values. Writing 0x08 sends neither (`captures/light-buttons.log`).
 
 ## On Linux
 

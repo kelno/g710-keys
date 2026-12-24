@@ -2,6 +2,7 @@
 #  - the G710+'s interface 1 through hidraw, where its G/M keys are reported and its G-key table and lights live.
 #    Interface 0, the main keyboard, is left alone.
 #  - /dev/uinput, to type the combinations and MR's key.
+#  - /dev/uleds, to show the keyboard's backlight to the desktop as a LED.
 # "70-" because the uaccess tag must be set before 73-seat-late.rules turns it into an access rule.
 
 # A rule's ATTRS keys must all match on one parent device, and the product ID (on the HID device) and the interface
@@ -10,3 +11,4 @@ SUBSYSTEM=="hidraw", KERNELS=="0003:046D:C24D.*", ENV{G710_KEYS}="1"
 SUBSYSTEM=="hidraw", ENV{G710_KEYS}=="1", ATTRS{bInterfaceNumber}=="01", TAG+="uaccess"
 
 KERNEL=="uinput", SUBSYSTEM=="misc", OPTIONS+="static_node=uinput", TAG+="uaccess"
+KERNEL=="uleds", SUBSYSTEM=="misc", TAG+="uaccess"

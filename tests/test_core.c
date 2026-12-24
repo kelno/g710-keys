@@ -116,11 +116,27 @@ static void test_handle_keys(void)
     CHECK(g710_handle_keys(&in, sets[0], &mr, 0, g1, 1, &changed, record, NULL) == -1);
 }
 
+static void test_backlight(void)
+{
+    /* Reports 0x07 read from the real keyboard. */
+    static const uint8_t OFF[4] = {0, 0, 0, 0}, FULL[4] = {0x00, 0x20, 0x00, 0x20}, MIXED[4] = {0xDF, 0x07, 0xDF, 0x01};
+    CHECK(g710_backlight_from_power(OFF) == 0);
+    CHECK(g710_backlight_from_power(FULL) == 4);
+    CHECK(g710_backlight_from_power(MIXED) == 1); /* WASD is at 2 there */
+
+    uint8_t levels[3];
+    g710_backlight_to_levels(1, levels);
+    CHECK(levels[0] == 3 && levels[1] == 3 && levels[2] == 0);
+    g710_backlight_to_levels(9, levels);
+    CHECK(levels[0] == 0 && levels[1] == 0 && levels[2] == 0);
+}
+
 int main(void)
 {
     test_parse();
     test_table_and_lights();
     test_handle_keys();
+    test_backlight();
     if (failures) { printf("%d failed\n", failures); return 1; }
     printf("all passed\n");
     return 0;

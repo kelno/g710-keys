@@ -67,13 +67,23 @@ It installs the program, its access rule and its user service, which starts at t
 
 ### Install on another distribution
 
-Not tested yet. It needs a C compiler and `make`, and no library.
+Not tested yet. It needs a C compiler, `make`, `pkg-config` and systemd's development files (`libsystemd-dev` on Debian and Ubuntu, `systemd-devel` on Fedora).
 
 1. In this folder: `make`, then `sudo make install` (into `/usr/local`).
 2. udev doesn't read rules from `/usr/local`, so copy the access rule: `sudo cp linux/70-g710-keys.rules /etc/udev/rules.d/`, then `sudo udevadm control --reload` and `sudo udevadm trigger`.
-3. As your user: `systemctl --user daemon-reload`, then `systemctl --user enable --now g710-keys`.
+3. For the backlight, load the kernel's `uleds` module now and at each start: `sudo modprobe uleds`, then `echo uleds | sudo tee /etc/modules-load.d/g710-keys.conf`.
+4. As your user: `systemctl --user daemon-reload`, then `systemctl --user enable --now g710-keys`.
 
-The access rule lets the user sitting at the PC reach the keyboard's G/M key interface and `/dev/uinput` (to type the combinations) without root. Your desktop must start `graphical-session.target`, as KDE Plasma and GNOME do.
+The access rule lets the user sitting at the PC reach the keyboard's G/M key interface, `/dev/uinput` (to type the combinations) and `/dev/uleds` (for the backlight) without root. Your desktop must start `graphical-session.target`, as KDE Plasma and GNOME do.
+
+### Backlight
+
+The desktop's keyboard brightness control sets the keyboard's light, in the keyboard's own five levels, and follows the keyboard's light buttons. In KDE Plasma it's the Keyboard Backlight slider of the Brightness and Color applet. It goes through UPower, so other desktops that use it should work too (only KDE is tested).
+
+- The slider sets all the keys to the same level. WASD and the arrows can still be set apart with their own button on the keyboard, until the slider next moves. KDE moves it too, when it turns the light off with an idle screen and back on after.
+- With only WASD and the arrows lit, the slider is already at 0. To turn them off from there, move it up, then back to 0. KDE leaves them lit too when the screen goes idle.
+- KDE looks for a keyboard light only when it starts. After installing this program, or if the keyboard is plugged in after login, the slider works from the next login on.
+- On a PC with another keyboard light, such as a laptop's own, the control may move that one too, and doesn't start at the G710+'s level or follow its buttons.
 
 ### Settings and logs
 

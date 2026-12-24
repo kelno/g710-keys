@@ -7,8 +7,12 @@ with a chmod, since the udev rule only covers the real keyboard's interface 1:
 
     sudo python3 tests/fake_g710.py tests/g710-interface1.desc 0100 0000 0020 0000
 
-Each argument after the descriptor is one input report 0x03 without its ID, in hex (G byte, then M byte),
-sent 0.5 s apart. The fake stays up 3 s after the last, then removes itself, which g710-keys sees as an unplug.
+Each argument after the descriptor is one step, 0.5 s apart:
+  0100          an input report 0x03 without its ID, in hex (G byte, then M byte)
+  light=2,1     the light buttons pressed until WASD is at level 2 and the other keys at 1 (0 off, 4 brightest)
+  wait=10       10 more seconds
+`nolight` among them makes a keyboard that doesn't answer for its backlight.
+The fake stays up 3 s after the last, then removes itself, which g710-keys sees as an unplug.
 """
 
 import glob
@@ -34,10 +38,18 @@ BUS_USB = 3
 features = {
     0x05: bytes([0x05, 0x00, 0x19, 0x49, 0x51, 0xFF, 0xFF, 0xFF]),
     0x06: bytes([0x06, 0x00]),
-    0x07: bytes([0x07, 0xDF, 0x07, 0xDF, 0x01]),
+    0x07: bytes([0x07, 0xDF, 0x07, 0xDF, 0x01]),  # the backlight as it is: WASD level 2, the other keys 1
     0x08: bytes([0x08, 0x02, 0x03, 0x00]),
     0x09: bytes([0x09, 0x1E, 0x1F, 0x20, 0x21, 0x22, 0x23, 0, 0, 0, 0, 0, 0]),
 }
+
+# What report 0x07 holds for each backlight level, from off to brightest.
+POWER = [0x0000, 0x01DF, 0x07DF, 0x118F, 0x2000]
+
+
+def set_light(wasd, main):
+    features[0x07] = struct.pack("<BHH", 0x07, POWER[wasd], POWER[main])
+    print(f"light: wasd {wasd}, other keys {main}", flush=True)
 
 
 def send(fd, payload):
@@ -59,7 +71,11 @@ def handle(fd, event):
     elif kind == UHID_SET_REPORT:
         req_id, rnum, _rtype, size = struct.unpack_from("<IBBH", event, 4)
         data = event[12 : 12 + size]
-        features[rnum] = bytes(data)
+        if rnum == 0x08:
+            # As on the real keyboard, this sets the light, but 0x08 keeps reading the same.
+            set_light(4 - data[1], 4 - data[2])
+        else:
+            features[rnum] = bytes(data)
         print(f"set feature 0x{rnum:02x}: {data.hex(' ')}", flush=True)
         send(fd, struct.pack("<IIH", UHID_SET_REPORT_REPLY, req_id, 0))
         return True
@@ -79,7 +95,9 @@ def pump(fd, timeout):
 
 def main():
     descriptor = open(sys.argv[1], "rb").read()
-    reports = [bytes.fromhex(a) for a in sys.argv[2:]]
+    steps = [step for step in sys.argv[2:] if step != "nolight"]
+    if "nolight" in sys.argv[2:]:
+        del features[0x07]
     before = set(glob.glob("/dev/hidraw*"))
     fd = os.open("/dev/uhid", os.O_RDWR)
     create = struct.pack(
@@ -108,9 +126,19 @@ def main():
         print("used by a program", flush=True)
         # Time for the test to start watching what the program types.
         pump(fd, 2.0)
-        for report in reports:
-            print(f"keys report: {report.hex(' ')}", flush=True)
-            send(fd, struct.pack("<IH", UHID_INPUT2, 1 + len(report)) + bytes([0x03]) + report)
+        for step in steps:
+            print(f"step: {step}", flush=True)
+            name, _, value = step.partition("=")
+            if name == "wait":
+                pump(fd, float(value))
+                continue
+            if name == "light":
+                wasd, main_keys = (int(level) for level in value.split(","))
+                set_light(wasd, main_keys)
+                report = bytes([0x04, 0, 4 - wasd, 4 - main_keys, 0, 0, 0, 0])
+            else:
+                report = bytes([0x03]) + bytes.fromhex(step)
+            send(fd, struct.pack("<IH", UHID_INPUT2, len(report)) + report)
             pump(fd, 0.5)
         pump(fd, 3.0)
     finally:

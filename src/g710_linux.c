@@ -5,14 +5,16 @@
  * whose report descriptor uses usage page 0xFF00), as g710.exe does through Windows' HID functions:
  *   - plain keys go into the keyboard's own G-key table (feature report 0x09), so the keyboard types them itself;
  *   - keys with Ctrl/Shift/Alt/Win, and MR's key, are typed by this program through a uinput keyboard;
- *   - the active set's M key is lit (feature report 0x06).
+ *   - the active set's M key is lit (feature report 0x06);
+ *   - the desktop's keyboard brightness control sets the backlight, and follows the keyboard's own light buttons
+ *     (linux_backlight.c).
  * The table resets to 1-6 whenever the keyboard is plugged in, so it is written again whenever the keyboard
  * (re)appears and checked every 30 seconds, when the settings file is also read again.
  *
  * Settings: $XDG_CONFIG_HOME/g710-keys/g710.ini (written with the defaults on first start), the same format as
  * on Windows. The active set: $XDG_STATE_HOME/g710-keys/set.
- * Permissions: the user needs read and write access to the keyboard's hidraw node and to /dev/uinput
- * (linux/70-g710-keys.rules gives them to the user at the seat).
+ * Permissions: the user needs read and write access to the keyboard's hidraw node, to /dev/uinput and, for the
+ * backlight, to /dev/uleds (linux/70-g710-keys.rules gives them to the user at the seat).
  */
 #define _GNU_SOURCE
 #include <dirent.h>
@@ -30,9 +32,12 @@
 #include <strings.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
+#include <systemd/sd-daemon.h>
 #include <unistd.h>
 
 #include "g710_core.h"
+#include "linux_backlight.h"
+#include "linux_say.h"
 
 #define CHECK_MS 30000
 #define RETRY_MS 2000
@@ -42,8 +47,7 @@ static int g_set;
 static char g_ini[4096], g_state[4096];
 static volatile sig_atomic_t g_quit;
 
-/* Messages go to stderr, which the systemd journal keeps. */
-static void say(const char *fmt, ...)
+void say(const char *fmt, ...)
 {
     va_list ap;
     va_start(ap, fmt);
@@ -311,17 +315,49 @@ static int apply_device(int fd)
     return 1;
 }
 
-/* Reads key reports until the keyboard goes away or the program is asked to stop. */
+/* The backlight's level as it is now. Returns 0 when the keyboard doesn't answer. */
+static int read_backlight(int fd, int *light)
+{
+    uint8_t buf[1 + G710_POWER_SIZE];
+    if (!get_feature(fd, G710_REPORT_POWER, buf, G710_POWER_SIZE)) {
+        say("Can't read the keyboard's backlight: %s", strerror(errno));
+        return 0;
+    }
+    *light = g710_backlight_from_power(buf + 1);
+    return 1;
+}
+
+static void write_backlight(int fd, int light)
+{
+    uint8_t buf[1 + G710_LEVELS_SIZE] = {G710_REPORT_LEVELS};
+    g710_backlight_to_levels(light, buf + 1);
+    set_feature(fd, buf, G710_LEVELS_SIZE); /* says so when it fails */
+}
+
+/* The service counts as started once the desktop has been shown the backlight, or there's no keyboard to show: KDE
+ * looks for a keyboard light only as its power service starts, and the unit makes that service wait for this. */
+static void tell_started(void)
+{
+    int r = sd_notify(0, "READY=1");
+    if (r < 0) say("Can't tell systemd the service has started: %s", strerror(-r));
+}
+
+/* Serves the keyboard until it goes away or the program is asked to stop: its key reports and its backlight. A
+ * backlight that doesn't answer never stops the keys. */
 static void serve(int hid, int uinput)
 {
+    int light;
     load_keys();
     if (!apply_device(hid)) return;
     say("G710+ found: set M%d active.", g_set + 1);
+    Backlight backlight = {.led = -1};
+    if (read_backlight(hid, &light)) backlight_open(&backlight, light);
+    tell_started();
 
     G710Input input = {0};
     for (;;) {
-        struct pollfd p = {hid, POLLIN, 0};
-        int r = poll(&p, 1, CHECK_MS);
+        struct pollfd p[2] = {{hid, POLLIN, 0}, {backlight.led, POLLIN, 0}}; /* poll() skips a led of -1 */
+        int r = poll(p, 2, CHECK_MS);
         if (g_quit) break;
         if (r < 0) {
             if (errno == EINTR) continue;
@@ -331,14 +367,19 @@ static void serve(int hid, int uinput)
         if (r == 0) { /* the 30-second check */
             load_keys();
             if (!apply_device(hid)) break;
+            if (backlight.led >= 0 && read_backlight(hid, &light)) backlight_from_keyboard(&backlight, light);
             continue;
         }
+        if (p[1].revents && backlight_from_desktop(&backlight, &light)) write_backlight(hid, light);
+        if (!p[0].revents) continue;
         uint8_t buf[64];
         ssize_t n = read(hid, buf, sizeof buf);
         if (n <= 0) {
             say("The G710+ went away (%s).", n < 0 ? strerror(errno) : "end of file");
             break;
         }
+        if (buf[0] == G710_REPORT_STATUS && backlight.led >= 0 && read_backlight(hid, &light))
+            backlight_from_keyboard(&backlight, light);
         if (buf[0] != G710_REPORT_KEYS) continue;
         int m_changed;
         int chosen = g710_handle_keys(&input, g_sets[g_set], &g_mr, g_set, buf + 1, (size_t)n - 1, &m_changed,
@@ -352,6 +393,7 @@ static void serve(int hid, int uinput)
         if (m_changed && !apply_device(hid)) break;
     }
     g710_release_held(&input, send_combo, &uinput);
+    backlight_close(&backlight);
 }
 
 static void on_signal(int sig)
@@ -389,7 +431,10 @@ int main(int argc, char **argv)
         if (hid < 0) {
             /* No access: the udev rule is missing, or the user isn't at the seat. Waiting won't fix it. */
             if (denied) { ioctl(uinput, UI_DEV_DESTROY); close(uinput); return 1; }
-            if (was_found != 0) say("Waiting for a G710+ to be plugged in.");
+            if (was_found != 0) {
+                say("Waiting for a G710+ to be plugged in.");
+                tell_started();
+            }
             was_found = 0;
             poll(NULL, 0, RETRY_MS);
             continue;
@@ -397,6 +442,7 @@ int main(int argc, char **argv)
         was_found = 1;
         serve(hid, uinput);
         close(hid);
+        tell_started(); /* a keyboard that didn't answer from the start must not hold up the desktop's login */
         /* After an unplug or a keyboard that stopped answering: a pause, so a keyboard in a bad state isn't
          * hammered with reopens. */
         if (!g_quit) poll(NULL, 0, RETRY_MS);

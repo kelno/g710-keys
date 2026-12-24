@@ -1,11 +1,14 @@
 # A user service: it runs with the desktop session, where the user at the seat has access to the keyboard and to
-# /dev/uinput (70-g710-keys.rules), and stops with it.
+# /dev/uinput and /dev/uleds (70-g710-keys.rules), and stops with it.
 [Unit]
-Description=G710+ keys: the Logitech G710+ G and M keys
+Description=G710+ keys: the Logitech G710+ G and M keys and backlight
 PartOf=graphical-session.target
-After=graphical-session.target
+After=graphical-session-pre.target
+# KDE looks for a keyboard light only as its power service starts, so the light has to be there first.
+Before=plasma-powerdevil.service
 
 [Service]
+Type=notify
 ExecStart=@BINDIR@/g710-keys
 # It stops with an error when it can't reach the keyboard or uinput, which a moment can fix (a keyboard plugged in
 # just before its access rule applied, say).

@@ -59,4 +59,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Build g710-keys and run the tests
-        run: make CFLAGS="-O2 -Werror" g710-keys check
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes libsystemd-dev pkg-config
+          make CFLAGS="-O2 -Werror" g710-keys check
